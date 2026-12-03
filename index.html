@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<title>Voice Orb</title>
+<style>
+:root{--F:min(100vw,46vh);--p:calc(var(--F)/440)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;color:#fff;
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Arial,sans-serif;
+  -webkit-user-select:none;user-select:none;touch-action:manipulation}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#ui{position:fixed;inset:0;pointer-events:none}
+#ui.hidden .chrome{opacity:0;pointer-events:none}
+.col{position:absolute;left:50%;transform:translateX(-50%);width:var(--F)}
+.chrome{transition:opacity .3s}
+#menu{position:absolute;left:calc(21*var(--p));top:calc(env(safe-area-inset-top) + 8*var(--p));
+  width:calc(43*var(--p));height:calc(43*var(--p));border-radius:50%;background:#161616;
+  box-shadow:inset 0 0 0 1px #262626;border:0;pointer-events:auto;display:grid;place-items:center;cursor:pointer}
+#menu svg{width:46%}
+#bar{bottom:calc(max(env(safe-area-inset-bottom) - 7px,12px) + 56*var(--p));height:calc(45*var(--p));
+  display:flex;align-items:center;gap:calc(9*var(--p));padding:0 calc(24*var(--p))}
+#ask{flex:1;height:100%;border-radius:999px;background:#151515;box-shadow:inset 0 0 0 1px #262626;
+  border:0;color:#fff;text-align:center;font-size:calc(16*var(--p));outline:none;pointer-events:auto;
+  font-family:inherit;-webkit-user-select:text;user-select:text}
+#ask::placeholder{color:#7d7d7d}
+.rb{flex:none;width:calc(45*var(--p));height:calc(45*var(--p));border-radius:50%;border:0;display:grid;
+  place-items:center;pointer-events:auto;cursor:pointer;padding:0}
+.rb svg{width:48%}
+#mic{background:#161616;box-shadow:inset 0 0 0 1px #262626;color:#fff}
+#mic.on{background:#f4f4f4;color:#000}
+#close{background:#f4f4f4;color:#000}
+#nav{bottom:calc(max(env(safe-area-inset-bottom) - 7px,12px));height:calc(40*var(--p));display:flex;
+  align-items:center;justify-content:center;gap:calc(20*var(--p))}
+#nav span{width:calc(66*var(--p));height:100%;border-radius:999px;display:grid;place-items:center;color:#8a8a8a}
+#nav span:first-child{background:#1c1c1c;color:#fff}
+#nav svg{height:48%}
+#hint{position:fixed;left:0;right:0;top:calc(45.7% + 0.31*var(--F));text-align:center;color:#6d6d6d;
+  font-size:15px;transition:opacity .5s;pointer-events:none}
+/* settings */
+#sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:flex-end;justify-content:center;z-index:5}
+#sheet.open{display:flex}
+#panel{width:min(100%,480px);max-height:88vh;overflow:auto;background:#141414;border-radius:22px 22px 0 0;
+  padding:18px 20px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -1px 0 #2a2a2a;-webkit-user-select:text;user-select:text}
+#panel h2{font-size:17px;margin:2px 0 14px;font-weight:600;display:flex;justify-content:space-between;align-items:center}
+.row{padding:11px 0;border-top:1px solid #232323}
+.row label{display:flex;justify-content:space-between;font-size:15px;color:#ddd;gap:12px}
+.row label b{font-weight:500;color:#fff;font-variant-numeric:tabular-nums;white-space:nowrap}
+.row small{display:block;color:#7a7a7a;font-size:13px;margin-top:3px;line-height:1.35}
+input[type=range]{width:100%;margin:10px 0 2px;accent-color:#f4f4f4;height:28px}
+.sw{appearance:none;-webkit-appearance:none;width:46px;height:28px;border-radius:99px;background:#3a3a3a;position:relative;flex:none;cursor:pointer;margin:0}
+.sw:checked{background:#f4f4f4}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .2s}
+.sw:checked::after{transform:translateX(18px);background:#000}
+.btn{background:#f4f4f4;color:#000;border:0;border-radius:99px;padding:10px 16px;font-size:15px;font-family:inherit;cursor:pointer;min-height:40px}
+.btn.ghost{background:#262626;color:#fff}
+#meter{height:6px;border-radius:3px;background:#262626;margin-top:10px;position:relative;overflow:hidden}
+#meter i{position:absolute;left:0;top:0;bottom:0;background:#f4f4f4;width:0}
+#meter u{position:absolute;top:0;bottom:0;width:2px;background:#ff5a4a}
+#err{position:fixed;left:16px;right:16px;bottom:30%;text-align:center;color:#ff8a7a;font-size:14px;display:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hint">Tap to start</div>
+<div id="err"></div>
+
+<div id="ui">
+  <div class="col chrome" style="top:0;height:100%">
+    <button id="menu" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M3 8h18M3 16h10"/></svg></button>
+  </div>
+  <div id="bar" class="col chrome">
+    <input id="ask" placeholder="Ask anything" autocomplete="off" enterkeyhint="send">
+    <button id="mic" class="rb" aria-label="Mute"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9V5a3 3 0 0 1 5.9-.8M15 10v1a3 3 0 0 1-4.6 2.5"/><path d="M19 11a7 7 0 0 1-11.6 5.3M5 11a7 7 0 0 0 .4 2.3M12 18v3M3 3l18 18"/></svg></button>
+    <button id="close" class="rb" aria-label="Reset"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div id="nav" class="col chrome">
+    <span><svg viewBox="0 0 24 24" fill="currentColor"><path d="M10.6 3.5a2.2 2.2 0 0 1 2.8 0l6.3 5.2c.5.4.8 1 .8 1.7v8.3c0 1.2-1 2.3-2.3 2.3h-3.4v-5.2a2.8 2.8 0 0 0-5.6 0V21H5.8c-1.3 0-2.3-1.1-2.3-2.3v-8.3c0-.7.3-1.3.8-1.7z"/></svg></span>
+    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8.5 5.2a4 4 0 0 1 7 0 3.9 3.9 0 0 1 3.6 5.6 3.9 3.9 0 0 1-2.3 6.7 4 4 0 0 1-9.6 0 3.9 3.9 0 0 1-2.3-6.7 3.9 3.9 0 0 1 3.6-5.6z"/><path d="M8.6 11.6q1.2 1 2.2 0M13.2 11.6q1.2 1 2.2 0"/></svg></span>
+    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="7.5" cy="7.5" r="3.2"/><circle cx="16.5" cy="7.5" r="3.2"/><circle cx="7.5" cy="16.5" r="3.2"/><circle cx="16.5" cy="16.5" r="3.2"/></svg></span>
+  </div>
+</div>
+
+<div id="sheet"><div id="panel">
+  <h2>Settings <button class="btn ghost" id="done">Done</button></h2>
+  <div class="row"><label>Mic level <b id="dbv">–</b></label><div id="meter"><i></i><u></u></div>
+    <small>The white bar is your voice; it needs to pass the red line to count as speech.</small></div>
+  <div class="row"><label>Mic sensitivity <b id="sensv"></b></label><input type="range" id="sens" min="4" max="30" step="1">
+    <small>Lower = picks up quieter speech. Raise it if room noise sets it off.</small></div>
+  <div class="row"><label>Pause before it thinks <b id="silv"></b></label><input type="range" id="sil" min="300" max="3000" step="100">
+    <small>How long you must be silent before your turn ends.</small></div>
+  <div class="row"><label>Thinking time <b id="thkv"></b></label><input type="range" id="thk" min="0.5" max="10" step="0.5"></div>
+  <div class="row"><label>Interrupt with voice <input type="checkbox" class="sw" id="intr"></label>
+    <small>Speaking while it thinks or replies cuts it off. Tapping the orb always works too.</small></div>
+  <div class="row"><label>Interrupt needs <b id="intdv"></b></label><input type="range" id="intd" min="0" max="20" step="1">
+    <small>Extra loudness above normal speech, so the reply audio doesn't interrupt itself.</small></div>
+  <div class="row"><label>Reply audio <b id="filesv">none</b></label>
+    <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+      <label class="btn" style="display:inline-flex;align-items:center">Choose files<input type="file" id="files" accept="audio/*" multiple hidden></label>
+      <button class="btn ghost" id="clearf">Clear</button></div>
+    <small>Optional. Each reply plays the next file in order, and the pills follow that audio. With no files, the pills animate silently.</small></div>
+  <div class="row"><label>Silent reply length <b id="fakv"></b></label><input type="range" id="fak" min="2" max="20" step="1"></div>
+  <div class="row"><label>Show interface <input type="checkbox" class="sw" id="chr"></label>
+    <small>Turn off for a clean black screen with just the orb.</small></div>
+  <div class="row"><small>Shortcuts: tap the orb, or press Space, to end your turn, skip thinking or interrupt.</small></div>
+</div></div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const S = {sens:14, sil:1000, thk:2.5, intr:true, intd:8, fak:7, chr:true};
+try { Object.assign(S, JSON.parse(localStorage.getItem('vorb') || '{}')); } catch(e) {}
+const save = () => { try { localStorage.setItem('vorb', JSON.stringify(S)); } catch(e) {} };
+
+/* ---------- WebGL renderer: smooth-union of capsules ---------- */
+const cv = $('c');
+const gl = cv.getContext('webgl', {antialias:false, premultipliedAlpha:false});
+const N = 8;
+const vs = 'attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}';
+const fs = `precision highp float;
+uniform vec2 uC;uniform float uU;uniform vec4 uP[${N}];uniform float uK;uniform float uCol;
+float cap(vec2 p,vec4 c){vec2 q=p-c.xy;q.y-=clamp(q.y,-c.z,c.z);return length(q)-c.w;}
+float smin(float a,float b,float k){if(k<=0.0005)return min(a,b);float h=max(k-abs(a-b),0.)/k;return min(a,b)-h*h*k*.25;}
+void main(){vec2 p=(gl_FragCoord.xy-uC)/uU;p.y=-p.y;float d=1e3;
+for(int i=0;i<${N};i++){vec4 c=uP[i];if(c.w>0.0005)d=smin(d,cap(p,c),uK);}
+float a=clamp(.5-d*uU,0.,1.);gl_FragColor=vec4(vec3(uCol*a),1.);}`;
+function sh(t, s){ const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; }
+const pr = gl.createProgram();
+gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs));
+gl.linkProgram(pr); gl.useProgram(pr);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
+const aL = gl.getAttribLocation(pr, 'a'); gl.enableVertexAttribArray(aL); gl.vertexAttribPointer(aL, 2, gl.FLOAT, false, 0, 0);
+const uC = gl.getUniformLocation(pr,'uC'), uU = gl.getUniformLocation(pr,'uU'), uP = gl.getUniformLocation(pr,'uP'),
+      uK = gl.getUniformLocation(pr,'uK'), uCol = gl.getUniformLocation(pr,'uCol');
+let W = 0, H = 0, dpr = 1;
+function resize(){ dpr = Math.min(devicePixelRatio || 1, 3); W = cv.width = innerWidth * dpr; H = cv.height = innerHeight * dpr; gl.viewport(0, 0, W, H); }
+addEventListener('resize', resize); resize();
+
+/* ---------- springs: N slots × (x,y,h,r) + k + colour ---------- */
+const cur = new Float32Array(N*4), vel = new Float32Array(N*4), tgt = new Float32Array(N*4);
+let K = {v:0, vel:0, t:0}, COL = {v:1, t:1};
+let stiff = 300, damp = 0.8;
+function spring(dt){
+  const w = Math.sqrt(stiff), c = 2*damp*w;
+  for (let i = 0; i < N*4; i++){ vel[i] += ((tgt[i]-cur[i])*stiff - vel[i]*c)*dt; cur[i] += vel[i]*dt; }
+  K.vel += ((K.t-K.v)*stiff - K.vel*c)*dt; K.v += K.vel*dt;
+  COL.v += (COL.t - COL.v) * Math.min(1, dt*12);
+}
+const set = (i, x, y, h, r) => { tgt[i*4]=x; tgt[i*4+1]=y; tgt[i*4+2]=h; tgt[i*4+3]=r; };
+const snap = (i, x, y) => { cur[i*4]=x; cur[i*4+1]=y; tgt[i*4]=x; tgt[i*4+1]=y; vel[i*4]=vel[i*4+1]=0; };
+const R = 0.2386, PR = 0.0606, PX = 0.125;     // orb radius, pill radius, pill pitch (× frame width)
+
+/* ---------- audio ---------- */
+let ac, micAn, micBuf, stream, muted = false, outAn, outBuf, files = [], fileIdx = 0, bufs = new Map(), srcNode = null;
+let floor = -60, over = 0, lvl = 0, db = -100;
+async function initAudio(){
+  ac = new (window.AudioContext || window.webkitAudioContext)();
+  stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true, noiseSuppression:true, autoGainControl:true}});
+  const src = ac.createMediaStreamSource(stream);
+  micAn = ac.createAnalyser(); micAn.fftSize = 1024; micBuf = new Float32Array(micAn.fftSize); src.connect(micAn);
+  if (ac.state === 'suspended') await ac.resume();
+  outAn = ac.createAnalyser(); outAn.fftSize = 512; outAn.smoothingTimeConstant = 0.55;
+  outBuf = new Uint8Array(outAn.frequencyBinCount); outAn.connect(ac.destination);
+  try { await navigator.wakeLock?.request('screen'); } catch(e) {}
+}
+function readMic(dt){
+  if (!micAn || muted){ over = 0; lvl += (0 - lvl) * Math.min(1, dt*10); return; }
+  micAn.getFloatTimeDomainData(micBuf);
+  let s = 0; for (let i = 0; i < micBuf.length; i++) s += micBuf[i]*micBuf[i];
+  db = 20*Math.log10(Math.sqrt(s/micBuf.length) + 1e-9);
+  if (db < floor) floor += (db - floor) * Math.min(1, dt*4);
+  else if (state === 'listen' && !inSpeech) floor += (db - floor) * dt * 0.15;
+  floor = Math.max(-90, Math.min(floor, -25));
+  over = db - floor;
+  const l = Math.max(0, Math.min(1, (over - 3) / 30));
+  lvl += (l - lvl) * Math.min(1, dt * (l > lvl ? 18 : 7));
+}
+
+/* ---------- reply envelope (real audio or simulated) ---------- */
+const bands = [0,0,0,0], edges = [[120,450],[450,1100],[1100,2400],[2400,5200]], order = [1,0,2,3];
+let fakeT = 0, fakeLen = 0, seed = Math.random()*100;
+const vn = x => { const i = Math.floor(x), f = x - i, h = n => { const s = Math.sin(n*127.1 + seed)*43758.5; return s - Math.floor(s); };
+  return h(i) + (h(i+1) - h(i)) * f*f*(3-2*f); };
+function readOut(dt){
+  const v = [0,0,0,0];
+  if (playing){
+    outAn.getByteFrequencyData(outBuf);
+    const hz = ac.sampleRate / outAn.fftSize;
+    edges.forEach((e, b) => { let s = 0, n = 0; for (let i = Math.max(1, Math.round(e[0]/hz)); i <= Math.round(e[1]/hz); i++){ s += outBuf[i]; n++; }
+      v[b] = Math.pow(Math.max(0, Math.min(1, (s/n/255 - 0.18) / 0.5)), 1.15); });
+  } else if (fakeLen){
+    fakeT += dt; const t = fakeT;
+    const phrase = Math.max(0, Math.min(1, (vn(t*0.9) - 0.28) * 5)) * Math.min(1, t*3, (fakeLen - t)*3);
+    const syl = Math.pow(0.5 + 0.5*Math.sin(t*26 + vn(t*2)*6), 1.4);
+    const e = phrase * (0.25 + 0.75*syl) * (0.55 + 0.45*vn(t*5));
+    for (let b = 0; b < 4; b++) v[b] = Math.max(0, Math.min(1, e * (0.45 + 0.75*vn(t*(3.1 + b*1.7) + b*9)) * [1, 0.85, 0.7, 0.5][b]));
+    if (t >= fakeLen){ fakeLen = 0; setTimeout(() => state === 'speak' && toOrb(false), 200); }
+  }
+  for (let b = 0; b < 4; b++) bands[b] += (v[b] - bands[b]) * Math.min(1, dt * (v[b] > bands[b] ? 22 : 12));
+}
+
+/* ---------- state machine ---------- */
+let state = 'start', st = 0, timers = [], inSpeech = false, voicedMs = 0, silentMs = 0, speechMs = 0, intMs = 0, playing = false, replied = false;
+const later = (ms, f) => timers.push(setTimeout(f, ms));
+const clearT = () => { timers.forEach(clearTimeout); timers = []; };
+function go(s){ state = s; st = 0; }
+
+function listen(){
+  clearT(); go('listen'); stiff = 320; damp = 0.75; K.t = 0.06;
+  inSpeech = false; voicedMs = silentMs = speechMs = 0;
+}
+function endTurn(){
+  if (state !== 'listen') return;
+  clearT(); go('endturn'); COL.t = 1; stiff = 260; damp = 0.7; K.t = 0.06;
+  set(0, 0, 0, 0, R);
+  later(320, () => { set(0, 0, 0, 0, R*0.86); });
+  later(560, think);
+}
+function think(){
+  clearT(); go('think'); stiff = 150; damp = 0.5; K.t = 0.11; COL.t = 1;
+  for (let i = 1; i < N; i++){ snap(i, cur[0], cur[1]); cur[i*4+3] = 0.05; vel[i*4+3] = 0; }
+  snap(6, -0.218, 0.214); cur[6*4+3] = 0;
+  later(380, () => { K.t = 0.022; stiff = 110; damp = 0.6; });
+  later(S.thk * 1000 * (0.85 + Math.random()*0.3), toPills);
+}
+function toPills(){
+  if (state !== 'think') return;
+  clearT(); go('shrink'); stiff = 280; damp = 0.75; K.t = 0.05;
+  later(230, () => {
+    go('speak'); stiff = 260; damp = 0.62; K.t = 0.035;
+    for (let i = 0; i < 4; i++) cur[i*4+3] = Math.min(cur[i*4+3], 0.03);
+    later(320, () => { K.t = 0; stiff = 700; damp = 0.72; });
+    startReply();
+  });
+}
+function startReply(){
+  replied = true; $('ask').placeholder = 'Send a message';
+  fakeT = 0; fakeLen = 0; playing = false; seed = Math.random()*100;
+  if (files.length && ac){
+    const f = files[fileIdx % files.length]; fileIdx++;
+    const go2 = buf => {
+      if (state !== 'speak') return;
+      const n = ac.createBufferSource(); n.buffer = buf; n.connect(outAn); srcNode = n;
+      n.onended = () => { if (srcNode === n){ srcNode = null; playing = false; setTimeout(() => state === 'speak' && toOrb(false), 250); } };
+      n.start(); playing = true;
+    };
+    if (bufs.has(f)) go2(bufs.get(f));
+    else f.arrayBuffer().then(a => new Promise((ok, no) => ac.decodeAudioData(a, ok, no)))
+      .then(b => { bufs.set(f, b); go2(b); }).catch(() => { fakeLen = S.fak; });
+  } else fakeLen = S.fak * (0.75 + Math.random()*0.5);
+}
+function stopReply(){ playing = false; fakeLen = 0; const n = srcNode; srcNode = null; try { n?.stop(); } catch(e) {} }
+function toOrb(interrupted){
+  if (state !== 'speak' && state !== 'think' && state !== 'shrink') return;
+  const from = state; clearT(); stopReply(); go('toorb'); COL.t = 1;
+  if (from !== 'speak'){
+    stiff = 220; damp = 0.6; K.t = 0.09;
+    for (let i = 1; i < N; i++) set(i, 0, 0, 0, 0);
+    set(0, 0, 0, 0, R);
+    later(380, () => { listen(); if (interrupted) inSpeech = true; });
+    return;
+  }
+  stiff = 500; damp = 0.8;
+  for (let i = 0; i < 4; i++) set(i, (i-1.5)*PX, 0, 0, 0.047);
+  later(130, () => {
+    stiff = 380; damp = 0.7; K.t = 0.06;
+    set(0, -0.23, 0, 0, 0); set(3, 0.23, 0, 0, 0);
+    set(1, -0.03, 0, 0, 0.05); set(2, 0.03, 0, 0, 0.05);
+  });
+  later(270, () => {
+    for (let j = 0; j < 4; j++){ const a = j*4, b = 4+j; [cur[a], cur[b]] = [cur[b], cur[a]]; [vel[a], vel[b]] = [vel[b], vel[a]]; }
+    stiff = 200; damp = 0.55; K.t = 0.1;
+    set(0, 0, 0, 0, R); set(1, 0, 0, 0, 0); set(2, 0, 0, 0, 0); set(3, 0, 0, 0, 0);
+  });
+  later(650, () => { listen(); if (interrupted) inSpeech = true; });
+}
+function tapAction(){
+  if (state === 'start') return start();
+  if (state === 'listen') return endTurn();
+  if (state === 'think') return toPills();
+  if (state === 'speak' || state === 'shrink') return toOrb(true);
+}
+
+/* ---------- per-state targets each frame ---------- */
+function shape(dt, t){
+  st += dt;
+  if (state === 'start'){ set(0, 0, 0, 0, R); COL.t = 1; }
+  else if (state === 'listen'){
+    set(0, 0, 0, 0, R * (1 + 0.06*lvl)); for (let i = 1; i < N; i++) set(i, 0, 0, 0, 0);
+    COL.t = 0.77 + 0.22*lvl;
+  }
+  else if (state === 'think' || state === 'shrink'){
+    const sc = state === 'shrink' ? 0.5 : 1;
+    const rot = t*0.55;
+    set(0, 0, 0, 0, 0.152*sc);
+    for (let i = 0; i < 5; i++){
+      const a = rot + i*1.2566 + 0.12*Math.sin(t*1.3 + i*2.1);
+      const d = (0.126 + 0.008*Math.sin(t*1.9 + i*1.7)) * sc;
+      set(i+1, Math.cos(a)*d, Math.sin(a)*d, 0, (0.112 + 0.011*Math.sin(t*2.3 + i*1.3)) * sc);
+    }
+    set(6, -0.218 + 0.005*Math.sin(t*1.7), 0.214 + 0.005*Math.cos(t*1.4), 0, state === 'shrink' ? 0 : (st > 0.42 ? 0.021 : 0));
+    set(7, 0, 0, 0, 0);
+  }
+  else if (state === 'speak'){
+    readOut(dt);
+    for (let i = 0; i < 4; i++){
+      const v = bands[order[i]];
+      set(i, (i-1.5)*PX, 0, 0.066*v, st < 0.3 ? PR*0.8 : 0.0548 + 0.0058*Math.min(1, v*1.6));
+    }
+    for (let i = 4; i < N; i++) set(i, 0, 0, 0, 0);
+  }
+}
+
+/* ---------- VAD ---------- */
+function vad(dt){
+  const ms = dt*1000, voiced = over > S.sens;
+  if (state === 'listen'){
+    if (voiced){ voicedMs += ms; silentMs = 0; if (voicedMs > 110) inSpeech = true; if (inSpeech) speechMs += ms; }
+    else { voicedMs = 0; if (inSpeech) silentMs += ms; }
+    if (inSpeech && silentMs > S.sil && speechMs > 250) endTurn();
+  } else if ((state === 'think' || state === 'speak' || state === 'shrink') && S.intr){
+    if (over > S.sens + S.intd){ intMs += ms; if (intMs > 200){ intMs = 0; toOrb(true); } }
+    else intMs = Math.max(0, intMs - ms*2);
+  } else intMs = 0;
+}
+
+/* ---------- loop ---------- */
+let last = performance.now();
+function frame(now){
+  const dt = Math.min(0.033, (now - last)/1000); last = now; const t = now/1000;
+  readMic(dt); vad(dt); shape(dt, t);
+  const sub = 3; for (let i = 0; i < sub; i++) spring(dt/sub);
+  const F = Math.min(W, H*0.46);
+  gl.uniform2f(uC, W/2, H*(1 - (S.chr ? 0.457 : 0.5)));
+  gl.uniform1f(uU, F); gl.uniform4fv(uP, cur); gl.uniform1f(uK, Math.max(0, K.v)); gl.uniform1f(uCol, COL.v);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (sheet.classList.contains('open')) meter();
+  requestAnimationFrame(frame);
+}
+set(0, 0, 0, 0, R); cur[3] = R;
+requestAnimationFrame(frame);
+
+/* ---------- start / controls ---------- */
+async function start(){
+  if (state !== 'start') return;
+  go('starting');
+  try { await initAudio(); $('hint').style.opacity = 0; listen(); }
+  catch(e){
+    go('start'); const er = $('err'); er.style.display = 'block';
+    er.textContent = location.protocol === 'file:' || !isSecureContext
+      ? 'The microphone needs this page opened from an https:// link (or localhost).'
+      : 'Microphone access was blocked. Allow it in the browser settings and tap again.';
+  }
+}
+function inOrb(x, y){ const F = Math.min(innerWidth, innerHeight*0.46), cx = innerWidth/2, cy = innerHeight*(S.chr ? 0.457 : 0.5);
+  return Math.hypot(x - cx, y - cy) < F*0.3; }
+cv.addEventListener('pointerdown', e => { if (state === 'start' || inOrb(e.clientX, e.clientY)) tapAction(); });
+$('hint').style.pointerEvents = 'none';
+addEventListener('keydown', e => { if (e.code === 'Space' && document.activeElement !== $('ask')){ e.preventDefault(); tapAction(); } });
+$('mic').onclick = () => { if (state === 'start') return start(); muted = !muted; $('mic').classList.toggle('on', muted);
+  stream?.getAudioTracks().forEach(tr => tr.enabled = !muted); };
+$('close').onclick = () => { if (state === 'start') return; clearT(); stopReply(); listen(); };
+$('ask').addEventListener('keydown', e => { if (e.key === 'Enter'){ e.preventDefault(); $('ask').value = ''; $('ask').blur();
+  if (state === 'start') start().then(() => setTimeout(endTurn, 100)); else if (state === 'listen') endTurn(); } });
+
+/* ---------- settings ---------- */
+const sheet = $('sheet');
+const fmt = {sens:v => v + ' dB', sil:v => (v/1000).toFixed(1) + ' s', thk:v => v + ' s', intd:v => '+' + v + ' dB', fak:v => v + ' s'};
+for (const k of Object.keys(fmt)){ const el = $(k); el.value = S[k];
+  const upd = () => { S[k] = +el.value; $(k + 'v').textContent = fmt[k](S[k]); save(); }; el.oninput = upd; upd(); }
+$('intr').checked = S.intr; $('intr').onchange = e => { S.intr = e.target.checked; save(); };
+const ui = $('ui'); const applyChr = () => { ui.classList.toggle('hidden', !S.chr); $('hint').style.top = S.chr ? '' : 'calc(50% + 0.31*var(--F))'; };
+$('chr').checked = S.chr; $('chr').onchange = e => { S.chr = e.target.checked; save(); applyChr(); }; applyChr();
+$('menu').onclick = () => sheet.classList.add('open');
+$('done').onclick = () => sheet.classList.remove('open');
+sheet.addEventListener('pointerdown', e => { if (e.target === sheet) sheet.classList.remove('open'); });
+$('files').onchange = e => { files = [...e.target.files]; bufs.clear(); fileIdx = 0;
+  $('filesv').textContent = files.length ? files.length + (files.length > 1 ? ' files' : ' file') : 'none'; };
+$('clearf').onclick = () => { files = []; bufs.clear(); $('filesv').textContent = 'none'; $('files').value = ''; };
+function meter(){
+  const span = 50, p = v => Math.max(0, Math.min(100, v/span*100));
+  sheet.querySelector('#meter i').style.width = p(over) + '%';
+  sheet.querySelector('#meter u').style.left = p(S.sens) + '%';
+  $('dbv').textContent = micAn ? (muted ? 'muted' : Math.round(over) + ' dB above room') : 'tap the orb first';
+}
+window.__orb = {tapAction, get state(){ return state; }, get over(){ return over; }, set lvl(v){ lvl = v; }};
+}
+</script>
+</body>
+</html>
