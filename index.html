@@ -26,7 +26,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
   width:calc(43*var(--p));height:calc(43*var(--p));border-radius:50%;background:#161616;
   box-shadow:inset 0 0 0 1px #262626;border:0;pointer-events:auto;display:grid;place-items:center;cursor:pointer}
 #menu svg{width:46%}
-#bar{bottom:calc(max(env(safe-area-inset-bottom),16px) + 14*var(--p));height:calc(45*var(--p));
+#bar{bottom:max(calc(env(safe-area-inset-bottom) - 12px),12px);height:calc(45*var(--p));
   display:flex;align-items:center;gap:calc(9*var(--p));padding:0 calc(24*var(--p))}
 #ask{flex:1;height:100%;border-radius:999px;background:#151515;box-shadow:inset 0 0 0 1px #262626;
   border:0;color:#fff;text-align:center;font-size:calc(16*var(--p));outline:none;pointer-events:auto;
@@ -93,8 +93,9 @@ input[type=range]{width:100%;margin:10px 0 2px;accent-color:#f4f4f4;height:28px}
     <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
       <label class="btn" style="display:inline-flex;align-items:center">Choose files<input type="file" id="files" accept="audio/*" multiple hidden></label>
       <button class="btn ghost" id="clearf">Clear</button></div>
-    <small>Optional. Each reply plays the next file in order, and the pills follow that audio. With no files, the pills animate silently.</small></div>
-  <div class="row"><label>Silent reply length <b id="fakv"></b></label><input type="range" id="fak" min="2" max="20" step="1"></div>
+    <small>Optional. Each reply plays the next file on a loop until you interrupt. With no files, the pills animate silently until you interrupt.</small></div>
+  <div class="row"><label>Voice only <input type="checkbox" class="sw" id="vo"></label>
+    <small>Only a human voice counts. Noise like fans, traffic, taps or music without singing is ignored.</small></div>
   <div class="row"><label>Show interface <input type="checkbox" class="sw" id="chr"></label>
     <small>Turn off for a clean black screen with just the orb.</small></div>
   <div class="row"><small>Shortcuts: tap the orb, or press Space, to end your turn, skip thinking or interrupt.</small></div>
@@ -103,7 +104,7 @@ input[type=range]{width:100%;margin:10px 0 2px;accent-color:#f4f4f4;height:28px}
 <script>
 {
 const $ = id => document.getElementById(id);
-const S = {sens:14, sil:1000, thk:2.5, intr:true, intd:8, fak:7, chr:true};
+const S = {vo:true, sens:14, sil:1000, thk:2.5, intr:true, intd:8, fak:7, chr:true};
 try { Object.assign(S, JSON.parse(localStorage.getItem('vorb') || '{}')); } catch(e) {}
 const save = () => { try { localStorage.setItem('vorb', JSON.stringify(S)); } catch(e) {} };
 
@@ -149,19 +150,20 @@ const R = 0.2386, PR = 0.0606, PX = 0.125;     // orb radius, pill radius, pill 
 /* ---------- audio ---------- */
 let ac, micAn, micBuf, stream, muted = false, outAn, outBuf, files = [], fileIdx = 0, bufs = new Map(), srcNode = null;
 let floor = -60, over = 0, lvl = 0, db = -100, calib = 0;
+let pitchR = 0, voiceFrame = false, voicePresent = false, lastVoice = -1e9; const ds = new Float32Array(512);
 const hist = new Float32Array(360); let hN = 0, hI = 0, hTick = 0;   // ~6 s of mic loudness readings
 async function initAudio(){
   ac = new (window.AudioContext || window.webkitAudioContext)();
   stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true, noiseSuppression:true, autoGainControl:true}});
   const src = ac.createMediaStreamSource(stream);
-  micAn = ac.createAnalyser(); micAn.fftSize = 1024; micBuf = new Float32Array(micAn.fftSize); src.connect(micAn);
+  micAn = ac.createAnalyser(); micAn.fftSize = 2048; micBuf = new Float32Array(micAn.fftSize); src.connect(micAn);
   if (ac.state !== 'running') ac.resume().catch(() => {});   // may need a first touch on iPhone
   outAn = ac.createAnalyser(); outAn.fftSize = 512; outAn.smoothingTimeConstant = 0.55;
   outBuf = new Uint8Array(outAn.frequencyBinCount); outAn.connect(ac.destination);
   try { await navigator.wakeLock?.request('screen'); } catch(e) {}
 }
 function readMic(dt){
-  if (!micAn || muted){ over = 0; lvl += (0 - lvl) * Math.min(1, dt*10); return; }
+  if (!micAn || muted){ over = 0; voiceFrame = voicePresent = false; lvl += (0 - lvl) * Math.min(1, dt*10); return; }
   micAn.getFloatTimeDomainData(micBuf);
   let s = 0; for (let i = 0; i < micBuf.length; i++) s += micBuf[i]*micBuf[i];
   db = 20*Math.log10(Math.sqrt(s/micBuf.length) + 1e-9);
@@ -172,7 +174,20 @@ function readMic(dt){
     floor = Math.max(-88, Math.min(a[Math.floor(a.length * 0.12)], -18));
   }
   over = calib < 0.6 ? 0 : db - floor;
-  const l = Math.max(0, Math.min(1, (over - 3) / 30));
+  // human-voice check: speech has a steady pitch (70–420 Hz); noise doesn't
+  const D = 4, M = micBuf.length / D; let mean = 0;
+  for (let i = 0; i < M; i++){ ds[i] = (micBuf[i*D] + micBuf[i*D+1] + micBuf[i*D+2] + micBuf[i*D+3]) / 4; mean += ds[i]; }
+  mean /= M; let prev = 0;
+  for (let i = 0; i < M; i++){ const x = ds[i] - mean; ds[i] = x - 0.5*prev; prev = x; }
+  const sr = ac.sampleRate / D, lo = Math.floor(sr/420), hi = Math.min(M - 80, Math.ceil(sr/70)); let best = 0;
+  for (let L = lo; L <= hi; L++){ let c = 0, e1 = 0, e2 = 0;
+    for (let i = 0; i < M - L; i++){ const a = ds[i], b = ds[i+L]; c += a*b; e1 += a*a; e2 += b*b; }
+    const r = c / Math.sqrt(e1*e2 + 1e-12); if (r > best) best = r; }
+  pitchR = best;
+  voiceFrame = over > S.sens && (!S.vo || best > 0.5);
+  if (voiceFrame) lastVoice = performance.now();
+  voicePresent = performance.now() - lastVoice < 350;
+  const l = (voicePresent || !S.vo) ? Math.max(0, Math.min(1, (over - 3) / 30)) : 0;
   lvl += (l - lvl) * Math.min(1, dt * (l > lvl ? 18 : 7));
 }
 
@@ -190,11 +205,10 @@ function readOut(dt){
       v[b] = Math.pow(Math.max(0, Math.min(1, (s/n/255 - 0.18) / 0.5)), 1.15); });
   } else if (fakeLen){
     fakeT += dt; const t = fakeT;
-    const phrase = Math.max(0, Math.min(1, (vn(t*0.9) - 0.28) * 5)) * Math.min(1, t*3, (fakeLen - t)*3);
+    const phrase = Math.max(0, Math.min(1, (vn(t*0.9) - 0.28) * 5)) * Math.min(1, t*3);
     const syl = Math.pow(0.5 + 0.5*Math.sin(t*26 + vn(t*2)*6), 1.4);
     const e = phrase * (0.25 + 0.75*syl) * (0.55 + 0.45*vn(t*5));
     for (let b = 0; b < 4; b++) v[b] = Math.max(0, Math.min(1, e * (0.45 + 0.75*vn(t*(3.1 + b*1.7) + b*9)) * [1, 0.85, 0.7, 0.5][b]));
-    if (t >= fakeLen){ fakeLen = 0; setTimeout(() => state === 'speak' && toOrb(false), 200); }
   }
   for (let b = 0; b < 4; b++) bands[b] += (v[b] - bands[b]) * Math.min(1, dt * (v[b] > bands[b] ? 22 : 12));
 }
@@ -241,13 +255,13 @@ function startReply(){
     const go2 = buf => {
       if (state !== 'speak') return;
       const n = ac.createBufferSource(); n.buffer = buf; n.connect(outAn); srcNode = n;
-      n.onended = () => { if (srcNode === n){ srcNode = null; playing = false; setTimeout(() => state === 'speak' && toOrb(false), 250); } };
+      n.loop = true;
       n.start(); playing = true;
     };
     if (bufs.has(f)) go2(bufs.get(f));
     else f.arrayBuffer().then(a => new Promise((ok, no) => ac.decodeAudioData(a, ok, no)))
-      .then(b => { bufs.set(f, b); go2(b); }).catch(() => { fakeLen = S.fak; });
-  } else fakeLen = S.fak * (0.75 + Math.random()*0.5);
+      .then(b => { bufs.set(f, b); go2(b); }).catch(() => { fakeLen = Infinity; });
+  } else fakeLen = Infinity;      // keeps speaking until interrupted
 }
 function stopReply(){ playing = false; fakeLen = 0; const n = srcNode; srcNode = null; try { n?.stop(); } catch(e) {} }
 function toOrb(interrupted){
@@ -313,14 +327,16 @@ function shape(dt, t){
 
 /* ---------- VAD ---------- */
 function vad(dt){
-  const ms = dt*1000, voiced = over > S.sens;
+  const ms = dt*1000;
   if (state === 'listen'){
-    if (voiced){ voicedMs += ms; silentMs = 0; if (voicedMs > 110) inSpeech = true; if (inSpeech) speechMs += ms; }
-    else { voicedMs = 0; if (inSpeech && over < S.sens * 0.8) silentMs += ms; }
+    if (voiceFrame){ voicedMs += ms; if (voicedMs > 100) inSpeech = true; }
+    else voicedMs = Math.max(0, voicedMs - ms*0.5);
+    if (voicePresent){ silentMs = 0; if (inSpeech) speechMs += ms; }
+    else if (inSpeech) silentMs += ms;
     if (inSpeech && silentMs > S.sil && speechMs > 250) endTurn();
   } else if ((state === 'think' || state === 'speak' || state === 'shrink') && S.intr){
-    if (over > S.sens + S.intd){ intMs += ms; if (intMs > 200){ intMs = 0; toOrb(true); } }
-    else intMs = Math.max(0, intMs - ms*2);
+    if (voiceFrame && over > S.sens + S.intd){ intMs += ms; if (intMs > 160){ intMs = 0; toOrb(true); } }
+    else intMs = Math.max(0, intMs - ms*(voicePresent ? 0.3 : 1.5));
   } else intMs = 0;
 }
 
@@ -378,9 +394,10 @@ $('ask').addEventListener('keydown', e => { if (e.key === 'Enter'){ e.preventDef
 
 /* ---------- settings ---------- */
 const sheet = $('sheet');
-const fmt = {sens:v => v + ' dB', sil:v => (v/1000).toFixed(1) + ' s', thk:v => v + ' s', intd:v => '+' + v + ' dB', fak:v => v + ' s'};
+const fmt = {sens:v => v + ' dB', sil:v => (v/1000).toFixed(1) + ' s', thk:v => v + ' s', intd:v => '+' + v + ' dB'};
 for (const k of Object.keys(fmt)){ const el = $(k); el.value = S[k];
   const upd = () => { S[k] = +el.value; $(k + 'v').textContent = fmt[k](S[k]); save(); }; el.oninput = upd; upd(); }
+$('vo').checked = S.vo; $('vo').onchange = e => { S.vo = e.target.checked; save(); };
 $('intr').checked = S.intr; $('intr').onchange = e => { S.intr = e.target.checked; save(); };
 const ui = $('ui'); const applyChr = () => { ui.classList.toggle('hidden', !S.chr); };
 $('chr').checked = S.chr; $('chr').onchange = e => { S.chr = e.target.checked; save(); applyChr(); }; applyChr();
@@ -396,7 +413,7 @@ function meter(){
   sheet.querySelector('#meter u').style.left = p(S.sens) + '%';
   $('dbv').textContent = micAn ? (muted ? 'muted' : Math.round(over) + ' dB above room') : 'tap the orb first';
 }
-window.__orb = {tapAction, get state(){ return state; }, get over(){ return over; }, set lvl(v){ lvl = v; }};
+window.__orb = {tapAction, get state(){ return state; }, get over(){ return over; }, get pitch(){ return pitchR; }, set lvl(v){ lvl = v; }};
 }
 </script>
 </body>
