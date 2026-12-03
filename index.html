@@ -188,7 +188,7 @@ function readMic(dt){
   if (voiceFrame) lastVoice = performance.now();
   voicePresent = performance.now() - lastVoice < 350;
   const l = (voicePresent || !S.vo) ? Math.max(0, Math.min(1, (over - 3) / 30)) : 0;
-  lvl += (l - lvl) * Math.min(1, dt * (l > lvl ? 18 : 7));
+  lvl += (l - lvl) * Math.min(1, dt * (l > lvl ? 9 : 4));
 }
 
 /* ---------- reply envelope (real audio or simulated) ---------- */
@@ -207,10 +207,10 @@ function readOut(dt){
     fakeT += dt; const t = fakeT;
     const phrase = Math.max(0, Math.min(1, (vn(t*0.9) - 0.28) * 5)) * Math.min(1, t*3);
     const syl = Math.pow(0.5 + 0.5*Math.sin(t*26 + vn(t*2)*6), 1.4);
-    const e = phrase * (0.25 + 0.75*syl) * (0.55 + 0.45*vn(t*5));
+    const e = phrase * (0.25 + 0.75*syl) * (0.7 + 0.3*vn(t*2.5));
     for (let b = 0; b < 4; b++) v[b] = Math.max(0, Math.min(1, e * (0.45 + 0.75*vn(t*(3.1 + b*1.7) + b*9)) * [1, 0.85, 0.7, 0.5][b]));
   }
-  for (let b = 0; b < 4; b++) bands[b] += (v[b] - bands[b]) * Math.min(1, dt * (v[b] > bands[b] ? 22 : 12));
+  for (let b = 0; b < 4; b++) bands[b] += (v[b] - bands[b]) * Math.min(1, dt * (v[b] > bands[b] ? 11 : 6));
 }
 
 /* ---------- state machine ---------- */
@@ -220,7 +220,7 @@ const clearT = () => { timers.forEach(clearTimeout); timers = []; };
 function go(s){ state = s; st = 0; }
 
 function listen(){
-  clearT(); go('listen'); stiff = 320; damp = 0.75; K.t = 0.06;
+  clearT(); go('listen'); stiff = 190; damp = 0.8; K.t = 0.06;
   inSpeech = false; voicedMs = silentMs = speechMs = 0;
 }
 function endTurn(){
@@ -243,7 +243,7 @@ function toPills(){
   later(230, () => {
     go('speak'); stiff = 260; damp = 0.62; K.t = 0.035;
     for (let i = 0; i < 4; i++) cur[i*4+3] = Math.min(cur[i*4+3], 0.03);
-    later(320, () => { K.t = 0; stiff = 700; damp = 0.72; });
+    later(320, () => { K.t = 0; stiff = 360; damp = 0.78; });
     startReply();
   });
 }
@@ -346,7 +346,7 @@ function frame(now){
   const dt = Math.min(0.033, (now - last)/1000); last = now; const t = now/1000;
   readMic(dt); vad(dt); shape(dt, t);
   const sub = 3; for (let i = 0; i < sub; i++) spring(dt/sub);
-  const F = Math.min(W, H*0.46);
+  const F = Math.min(W, H*0.46) * 1.1;              // orb size (10% larger)
   gl.uniform2f(uC, W/2, H*(1 - (S.chr ? 0.457 : 0.5)));
   gl.uniform1f(uU, F); gl.uniform4fv(uP, cur); gl.uniform1f(uK, Math.max(0, K.v)); gl.uniform1f(uCol, COL.v);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -370,7 +370,7 @@ async function start(auto){
   }
 }
 function inOrb(x, y){ const F = Math.min(innerWidth, innerHeight*0.46), cx = innerWidth/2, cy = innerHeight*(S.chr ? 0.457 : 0.5);
-  return Math.hypot(x - cx, y - cy) < F*0.3; }
+  return Math.hypot(x - cx, y - cy) < F*0.33; }
 cv.addEventListener('pointerdown', e => {
   if (ac && ac.state !== 'running'){ ac.resume().catch(() => {}); return; }   // first touch only wakes the audio
   if (state === 'start' || inOrb(e.clientX, e.clientY)) tapAction(); });
