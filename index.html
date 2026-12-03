@@ -23,7 +23,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
   width:calc(43*var(--p));height:calc(43*var(--p));border-radius:50%;background:#161616;
   box-shadow:inset 0 0 0 1px #262626;border:0;pointer-events:auto;display:grid;place-items:center;cursor:pointer}
 #menu svg{width:46%}
-#bar{bottom:calc(max(env(safe-area-inset-bottom) - 7px,12px) + 56*var(--p));height:calc(45*var(--p));
+#bar{bottom:calc(max(env(safe-area-inset-bottom),16px) + 14*var(--p));height:calc(45*var(--p));
   display:flex;align-items:center;gap:calc(9*var(--p));padding:0 calc(24*var(--p))}
 #ask{flex:1;height:100%;border-radius:999px;background:#151515;box-shadow:inset 0 0 0 1px #262626;
   border:0;color:#fff;text-align:center;font-size:calc(16*var(--p));outline:none;pointer-events:auto;
@@ -35,13 +35,6 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 #mic{background:#161616;box-shadow:inset 0 0 0 1px #262626;color:#fff}
 #mic.on{background:#f4f4f4;color:#000}
 #close{background:#f4f4f4;color:#000}
-#nav{bottom:calc(max(env(safe-area-inset-bottom) - 7px,12px));height:calc(40*var(--p));display:flex;
-  align-items:center;justify-content:center;gap:calc(20*var(--p))}
-#nav span{width:calc(66*var(--p));height:100%;border-radius:999px;display:grid;place-items:center;color:#8a8a8a}
-#nav span:first-child{background:#1c1c1c;color:#fff}
-#nav svg{height:48%}
-#hint{position:fixed;left:0;right:0;top:calc(45.7% + 0.31*var(--F));text-align:center;color:#6d6d6d;
-  font-size:15px;transition:opacity .5s;pointer-events:none}
 /* settings */
 #sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:flex-end;justify-content:center;z-index:5}
 #sheet.open{display:flex}
@@ -67,7 +60,6 @@ input[type=range]{width:100%;margin:10px 0 2px;accent-color:#f4f4f4;height:28px}
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="hint">Tap to start</div>
 <div id="err"></div>
 
 <div id="ui">
@@ -78,11 +70,6 @@ input[type=range]{width:100%;margin:10px 0 2px;accent-color:#f4f4f4;height:28px}
     <input id="ask" placeholder="Ask anything" autocomplete="off" enterkeyhint="send">
     <button id="mic" class="rb" aria-label="Mute"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9V5a3 3 0 0 1 5.9-.8M15 10v1a3 3 0 0 1-4.6 2.5"/><path d="M19 11a7 7 0 0 1-11.6 5.3M5 11a7 7 0 0 0 .4 2.3M12 18v3M3 3l18 18"/></svg></button>
     <button id="close" class="rb" aria-label="Reset"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-  </div>
-  <div id="nav" class="col chrome">
-    <span><svg viewBox="0 0 24 24" fill="currentColor"><path d="M10.6 3.5a2.2 2.2 0 0 1 2.8 0l6.3 5.2c.5.4.8 1 .8 1.7v8.3c0 1.2-1 2.3-2.3 2.3h-3.4v-5.2a2.8 2.8 0 0 0-5.6 0V21H5.8c-1.3 0-2.3-1.1-2.3-2.3v-8.3c0-.7.3-1.3.8-1.7z"/></svg></span>
-    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8.5 5.2a4 4 0 0 1 7 0 3.9 3.9 0 0 1 3.6 5.6 3.9 3.9 0 0 1-2.3 6.7 4 4 0 0 1-9.6 0 3.9 3.9 0 0 1-2.3-6.7 3.9 3.9 0 0 1 3.6-5.6z"/><path d="M8.6 11.6q1.2 1 2.2 0M13.2 11.6q1.2 1 2.2 0"/></svg></span>
-    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="7.5" cy="7.5" r="3.2"/><circle cx="16.5" cy="7.5" r="3.2"/><circle cx="7.5" cy="16.5" r="3.2"/><circle cx="16.5" cy="16.5" r="3.2"/></svg></span>
   </div>
 </div>
 
@@ -350,7 +337,7 @@ requestAnimationFrame(frame);
 async function start(){
   if (state !== 'start') return;
   go('starting');
-  try { await initAudio(); $('hint').style.opacity = 0; listen(); }
+  try { await initAudio(); listen(); }
   catch(e){
     go('start'); const er = $('err'); er.style.display = 'block';
     er.textContent = location.protocol === 'file:' || !isSecureContext
@@ -361,7 +348,6 @@ async function start(){
 function inOrb(x, y){ const F = Math.min(innerWidth, innerHeight*0.46), cx = innerWidth/2, cy = innerHeight*(S.chr ? 0.457 : 0.5);
   return Math.hypot(x - cx, y - cy) < F*0.3; }
 cv.addEventListener('pointerdown', e => { if (state === 'start' || inOrb(e.clientX, e.clientY)) tapAction(); });
-$('hint').style.pointerEvents = 'none';
 addEventListener('keydown', e => { if (e.code === 'Space' && document.activeElement !== $('ask')){ e.preventDefault(); tapAction(); } });
 $('mic').onclick = () => { if (state === 'start') return start(); muted = !muted; $('mic').classList.toggle('on', muted);
   stream?.getAudioTracks().forEach(tr => tr.enabled = !muted); };
@@ -375,7 +361,7 @@ const fmt = {sens:v => v + ' dB', sil:v => (v/1000).toFixed(1) + ' s', thk:v => 
 for (const k of Object.keys(fmt)){ const el = $(k); el.value = S[k];
   const upd = () => { S[k] = +el.value; $(k + 'v').textContent = fmt[k](S[k]); save(); }; el.oninput = upd; upd(); }
 $('intr').checked = S.intr; $('intr').onchange = e => { S.intr = e.target.checked; save(); };
-const ui = $('ui'); const applyChr = () => { ui.classList.toggle('hidden', !S.chr); $('hint').style.top = S.chr ? '' : 'calc(50% + 0.31*var(--F))'; };
+const ui = $('ui'); const applyChr = () => { ui.classList.toggle('hidden', !S.chr); };
 $('chr').checked = S.chr; $('chr').onchange = e => { S.chr = e.target.checked; save(); applyChr(); }; applyChr();
 $('menu').onclick = () => sheet.classList.add('open');
 $('done').onclick = () => sheet.classList.remove('open');
