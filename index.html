@@ -7,6 +7,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-title" content="Voice Orb">
 <title>Voice Orb</title>
 <style>
 :root{--F:min(100vw,46vh);--p:calc(var(--F)/440)}
@@ -145,13 +148,14 @@ const R = 0.2386, PR = 0.0606, PX = 0.125;     // orb radius, pill radius, pill 
 
 /* ---------- audio ---------- */
 let ac, micAn, micBuf, stream, muted = false, outAn, outBuf, files = [], fileIdx = 0, bufs = new Map(), srcNode = null;
-let floor = -60, over = 0, lvl = 0, db = -100;
+let floor = -60, over = 0, lvl = 0, db = -100, calib = 0;
+const hist = new Float32Array(360); let hN = 0, hI = 0, hTick = 0;   // ~6 s of mic loudness readings
 async function initAudio(){
   ac = new (window.AudioContext || window.webkitAudioContext)();
   stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true, noiseSuppression:true, autoGainControl:true}});
   const src = ac.createMediaStreamSource(stream);
   micAn = ac.createAnalyser(); micAn.fftSize = 1024; micBuf = new Float32Array(micAn.fftSize); src.connect(micAn);
-  if (ac.state === 'suspended') await ac.resume();
+  if (ac.state !== 'running') ac.resume().catch(() => {});   // may need a first touch on iPhone
   outAn = ac.createAnalyser(); outAn.fftSize = 512; outAn.smoothingTimeConstant = 0.55;
   outBuf = new Uint8Array(outAn.frequencyBinCount); outAn.connect(ac.destination);
   try { await navigator.wakeLock?.request('screen'); } catch(e) {}
@@ -161,10 +165,13 @@ function readMic(dt){
   micAn.getFloatTimeDomainData(micBuf);
   let s = 0; for (let i = 0; i < micBuf.length; i++) s += micBuf[i]*micBuf[i];
   db = 20*Math.log10(Math.sqrt(s/micBuf.length) + 1e-9);
-  if (db < floor) floor += (db - floor) * Math.min(1, dt*4);
-  else if (state === 'listen' && !inSpeech) floor += (db - floor) * dt * 0.15;
-  floor = Math.max(-90, Math.min(floor, -25));
-  over = db - floor;
+  if (db < -110){ over = 0; return; }              // mic not delivering audio yet
+  hist[hI] = db; hI = (hI + 1) % hist.length; hN = Math.min(hN + 1, hist.length); calib += dt;
+  if (++hTick % 6 === 0 || hN < 40){                // room level = quiet end of the last few seconds
+    const a = Array.from(hist.subarray(0, hN)).sort((x, y) => x - y);
+    floor = Math.max(-88, Math.min(a[Math.floor(a.length * 0.12)], -18));
+  }
+  over = calib < 0.6 ? 0 : db - floor;
   const l = Math.max(0, Math.min(1, (over - 3) / 30));
   lvl += (l - lvl) * Math.min(1, dt * (l > lvl ? 18 : 7));
 }
@@ -309,7 +316,7 @@ function vad(dt){
   const ms = dt*1000, voiced = over > S.sens;
   if (state === 'listen'){
     if (voiced){ voicedMs += ms; silentMs = 0; if (voicedMs > 110) inSpeech = true; if (inSpeech) speechMs += ms; }
-    else { voicedMs = 0; if (inSpeech) silentMs += ms; }
+    else { voicedMs = 0; if (inSpeech && over < S.sens * 0.8) silentMs += ms; }
     if (inSpeech && silentMs > S.sil && speechMs > 250) endTurn();
   } else if ((state === 'think' || state === 'speak' || state === 'shrink') && S.intr){
     if (over > S.sens + S.intd){ intMs += ms; if (intMs > 200){ intMs = 0; toOrb(true); } }
@@ -334,12 +341,13 @@ set(0, 0, 0, 0, R); cur[3] = R;
 requestAnimationFrame(frame);
 
 /* ---------- start / controls ---------- */
-async function start(){
+async function start(auto){
   if (state !== 'start') return;
   go('starting');
-  try { await initAudio(); listen(); }
+  try { await initAudio(); listen(); $('err').style.display = 'none'; }
   catch(e){
-    go('start'); const er = $('err'); er.style.display = 'block';
+    go('start'); if (auto) return;
+    const er = $('err'); er.style.display = 'block';
     er.textContent = location.protocol === 'file:' || !isSecureContext
       ? 'The microphone needs this page opened from an https:// link (or localhost).'
       : 'Microphone access was blocked. Allow it in the browser settings and tap again.';
@@ -347,7 +355,20 @@ async function start(){
 }
 function inOrb(x, y){ const F = Math.min(innerWidth, innerHeight*0.46), cx = innerWidth/2, cy = innerHeight*(S.chr ? 0.457 : 0.5);
   return Math.hypot(x - cx, y - cy) < F*0.3; }
-cv.addEventListener('pointerdown', e => { if (state === 'start' || inOrb(e.clientX, e.clientY)) tapAction(); });
+cv.addEventListener('pointerdown', e => {
+  if (ac && ac.state !== 'running'){ ac.resume().catch(() => {}); return; }   // first touch only wakes the audio
+  if (state === 'start' || inOrb(e.clientX, e.clientY)) tapAction(); });
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !ac) return;
+  ac.resume().catch(() => {});
+  try { await navigator.wakeLock?.request('screen'); } catch(e) {}
+  const tr = stream?.getAudioTracks()[0];
+  if (!tr || tr.readyState === 'ended'){                       // iPhone drops the mic when the app is in the background
+    try { stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true, noiseSuppression:true, autoGainControl:true}});
+      ac.createMediaStreamSource(stream).connect(micAn); stream.getAudioTracks().forEach(t => t.enabled = !muted); } catch(e) {}
+  }
+});
+start(true);                                                   // start listening as soon as the app opens
 addEventListener('keydown', e => { if (e.code === 'Space' && document.activeElement !== $('ask')){ e.preventDefault(); tapAction(); } });
 $('mic').onclick = () => { if (state === 'start') return start(); muted = !muted; $('mic').classList.toggle('on', muted);
   stream?.getAudioTracks().forEach(tr => tr.enabled = !muted); };
